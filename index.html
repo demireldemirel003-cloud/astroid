@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Near Earth Object Tracker</title>
+    
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        body {
+            background-color: #f8f9fa;
+        }
+        
+        .header-section {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 2rem 0;
+            margin-bottom: 2rem;
+        }
+        
+        #map {
+            height: 600px;
+            width: 100%;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        
+        .controls-section {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+            margin-bottom: 2rem;
+        }
+        
+        .loading-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(255, 255, 255, 0.8);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            border-radius: 10px;
+        }
+        
+        .asteroid-marker {
+            background-color: #ff6b6b;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+        }
+        
+        .hazardous-marker {
+            background-color: #ff4757;
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+        
+        .popup-content {
+            font-size: 14px;
+        }
+        
+        .popup-content h6 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+        
+        .popup-content .badge {
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <!-- Header Section -->
+    <div class="header-section">
+        <div class="container">
+            <div class="row">
+                <div class="col-12 text-center">
+                    <h1 class="display-4 mb-3">🌍 Near Earth Object Tracker</h1>
+                    <p class="lead">Visualize Near-Earth Asteroids using NASA's API data</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- Controls Section -->
+        <div class="controls-section">
+            <div class="row align-items-end">
+                <div class="col-md-4">
+                    <label for="startDate" class="form-label">Start Date</label>
+                    <input type="date" class="form-control" id="startDate">
+                </div>
+                <div class="col-md-4">
+                    <label for="endDate" class="form-label">End Date</label>
+                    <input type="date" class="form-control" id="endDate">
+                </div>
+                <div class="col-md-4">
+                    <button id="fetchBtn" class="btn btn-primary btn-lg w-100">
+                        <i class="bi bi-search"></i> Fetch Asteroid Data
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Map Section -->
+        <div class="row">
+            <div class="col-12">
+                <div class="position-relative">
+                    <div id="map"></div>
+                    <div class="loading-overlay" id="loadingOverlay">
+                        <div class="text-center">
+                            <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem;">
+                                <span class="visually-hidden">Loading...</span>
+                            </div>
+                            <div class="mt-3">
+                                <h5>Fetching asteroid data from NASA...</h5>
+                                <p class="text-muted">This may take a few moments</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Info Section -->
+        <div class="row mt-4">
+            <div class="col-12">
+                <div class="alert alert-light">
+                    <h6>Legend:</h6>
+                    <div class="d-flex gap-3">
+                        <div><span class="badge" style="background-color: #ff6b6b;">●</span> Regular Asteroid</div>
+                        <div><span class="badge" style="background-color: #ff4757;">●</span> Potentially Hazardous (Pulsing)</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // Global variables
+        let map;
+        let asteroidMarkers = [];
+        
+        // NASA API configuration
+        const NASA_API_KEY = 'DEMO_KEY'; // Replace with your actual NASA API key
+        const NASA_NEO_API_URL = 'https://api.nasa.gov/neo/rest/v1/feed';
+
+        /**
+         * Initialize the application when DOM is loaded
+         */
+        document.addEventListener('DOMContentLoaded', function() {
+            initializeMap();
+            setDefaultDates();
+            setupEventListeners();
+        });
+
+        /**
+         * Initialize the Leaflet map
+         */
+        function initializeMap() {
+            // Create map centered on Earth
+            map = L.map('map').setView([20, 0], 2);
+
+            // Add OpenStreetMap tile layer
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors',
+                maxZoom: 18
+            }).addTo(map);
+
+            // Add a simple marker for Earth center as reference
+            L.marker([0, 0]).addTo(map)
+                .bindPopup('<b>Earth Center Reference</b><br>Latitude: 0°, Longitude: 0°')
+                .openPopup();
+        }
+
+        /**
+         * Set default dates to current week
+         */
+        function setDefaultDates() {
+            const today = new Date();
+            const oneWeekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
+            
+            document.getElementById('startDate').value = formatDate(oneWeekAgo);
+            document.getElementById('endDate').value = formatDate(today);
+        }
+
+        /**
+         * Format date to YYYY-MM-DD
+         */
+        function formatDate(date) {
+            return date.toISOString().split('T')[0];
+        }
+
+        /**
+         * Setup event listeners
+         */
+        function setupEventListeners() {
+            document.getElementById('fetchBtn').addEventListener('click', fetchAsteroidData);
+        }
+
+        /**
+         * Fetch asteroid data from NASA API
+         */
+        async function fetchAsteroidData() {
+            const startDate = document.getElementById('startDate').value;
+            const endDate = document.getElementById('endDate').value;
+
+            if (!startDate || !endDate) {
+                alert('Please select both start and end dates.');
+                return;
+            }
+
+            if (new Date(startDate) > new Date(endDate)) {
+                alert('Start date must be before end date.');
+                return;
+            }
+
+            // Show loading overlay
+            showLoading(true);
+
+            try {
+                // Construct API URL
+                const apiUrl = `${NASA_NEO_API_URL}?start_date=${startDate}&end_date=${endDate}&api_key=${NASA_API_KEY}`;
+                
+                console.log('Fetching data from:', apiUrl);
+
+                // Fetch data from NASA API
+                const response = await fetch(apiUrl);
+                
+                if (!response.ok) {
+                    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                
+                // Process and display asteroid data
+                processAsteroidData(data);
+                
+            } catch (error) {
+                console.error('Error fetching asteroid data:', error);
+                alert(`Error fetching data: ${error.message}
+
+Please check:
+1. Your internet connection
+2. Your NASA API key
+3. The selected date range`);
+            } finally {
+                // Hide loading overlay
+                showLoading(false);
+            }
+        }
+
+        /**
+         * Process asteroid data and add markers to map
+         */
+        function processAsteroidData(data) {
+            // Clear existing markers
+            clearMarkers();
+
+            const nearEarthObjects = data.near_earth_objects;
+            let totalAsteroids = 0;
+
+            // Iterate through each date
+            Object.keys(nearEarthObjects).forEach(date => {
+                const asteroidsForDate = nearEarthObjects[date];
+                
+                asteroidsForDate.forEach(asteroid => {
+                    totalAsteroids++;
+                    
+                    // Get the closest approach data
+                    const closeApproach = asteroid.close_approach_data[0];
+                    
+                    // Generate random coordinates (since NASA API doesn't provide exact Earth coordinates)
+                    // In a real scenario, you'd calculate these based on orbital mechanics
+                    const latitude = generateRandomLatitude();
+                    const longitude = generateRandomLongitude();
+                    
+                    // Create marker for asteroid
+                    createAsteroidMarker(asteroid, closeApproach, latitude, longitude);
+                });
+            });
+
+            console.log(`Processed ${totalAsteroids} asteroids`);
+            
+            // Show success message
+            if (totalAsteroids > 0) {
+                showSuccessMessage(totalAsteroids);
+            } else {
+                alert('No asteroids found for the selected date range.');
+            }
+        }
+
+        /**
+         * Create a marker for an asteroid
+         */
+        function createAsteroidMarker(asteroid, closeApproach, lat, lng) {
+            const isHazardous = asteroid.is_potentially_hazardous_asteroid;
+            
+            // Create custom icon
+            const icon = L.divIcon({
+                className: `asteroid-marker ${isHazardous ? 'hazardous-marker' : ''}`,
+                html: '<div style="width: 20px; height: 20px; border-radius: 50%; background-color: inherit;"></div>',
+                iconSize: [20, 20],
+                iconAnchor: [10, 10]
+            });
+
+            // Create marker
+            const marker = L.marker([lat, lng], { icon: icon });
+
+            // Create popup content
+            const popupContent = createPopupContent(asteroid, closeApproach);
+            
+            // Bind popup to marker
+            marker.bindPopup(popupContent);
+
+            // Add marker to map and store reference
+            marker.addTo(map);
+            asteroidMarkers.push(marker);
+        }
+
+        /**
+         * Create popup content for asteroid
+         */
+        function createPopupContent(asteroid, closeApproach) {
+            const diameter = asteroid.estimated_diameter.meters;
+            const velocity = parseFloat(closeApproach.relative_velocity.kilometers_per_hour).toLocaleString();
+            const date = new Date(closeApproach.close_approach_date_full).toLocaleString();
+            const hazardousBadge = asteroid.is_potentially_hazardous_asteroid 
+                ? '<span class="badge bg-danger">Potentially Hazardous</span>'
+                : '<span class="badge bg-success">Safe</span>';
+
+            return `
+                <div class="popup-content">
+                    <h6><strong>${asteroid.name}</strong></h6>
+                    <p><strong>Diameter:</strong> ${diameter.estimated_diameter_min.toFixed(1)} - ${diameter.estimated_diameter_max.toFixed(1)} meters</p>
+                    <p><strong>Close Approach:</strong> ${date}</p>
+                    <p><strong>Velocity:</strong> ${velocity} km/h</p>
+                    <p><strong>Status:</strong> ${hazardousBadge}</p>
+                    <p><strong>Miss Distance:</strong> ${parseFloat(closeApproach.miss_distance.kilometers).toLocaleString()} km</p>
+                </div>
+            `;
+        }
+
+        /**
+         * Generate random latitude between -90 and 90
+         */
+        function generateRandomLatitude() {
+            return (Math.random() - 0.5) * 180;
+        }
+
+        /**
+         * Generate random longitude between -180 and 180
+         */
+        function generateRandomLongitude() {
+            return (Math.random() - 0.5) * 360;
+        }
+
+        /**
+         * Clear all asteroid markers from map
+         */
+        function clearMarkers() {
+            asteroidMarkers.forEach(marker => {
+                map.removeLayer(marker);
+            });
+            asteroidMarkers = [];
+        }
+
+        /**
+         * Show/hide loading overlay
+         */
+        function showLoading(show) {
+            const overlay = document.getElementById('loadingOverlay');
+            overlay.style.display = show ? 'flex' : 'none';
+        }
+
+        /**
+         * Show success message
+         */
+        function showSuccessMessage(count) {
+            const alertDiv = document.createElement('div');
+            alertDiv.className = 'alert alert-success alert-dismissible fade show mt-3';
+            alertDiv.innerHTML = `
+                <strong>Success!</strong> Found and plotted ${count} near-Earth asteroids.
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            `;
+            
+            document.querySelector('.container').appendChild(alertDiv);
+            
+            // Auto-remove after 5 seconds
+            setTimeout(() => {
+                if (alertDiv.parentNode) {
+                    alertDiv.parentNode.removeChild(alertDiv);
+                }
+            }, 5000);
+        }
+    </script>
+</body>
+</html>
